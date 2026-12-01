@@ -32,38 +32,52 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check breaking update policy
         id: breaking_guard
         env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_REPO: MarSeventh/CloudFlare-ImgBed
           UPSTREAM_BRANCH: main
           ALLOW_BREAKING_UPDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_breaking_update == true }}
         run: bash .github/breaking-updates/scripts/breaking-update-guard.sh check
 
-      - name: Sync upstream changes
+      - name: Sync upstream changes (preserve fork workflows)
         id: sync
         if: steps.breaking_guard.outputs.blocked != 'true'
-        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4
-        with:
-          upstream_sync_repo: MarSeventh/CloudFlare-ImgBed
-          upstream_sync_branch: main
-          target_sync_branch: main
-          target_repo_token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
-          test_mode: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git remote remove upstream-sync >/dev/null 2>&1 || true
+          git remote add upstream-sync https://github.com/MarSeventh/CloudFlare-ImgBed.git
+          git fetch upstream-sync main
+          if git merge --no-commit --no-ff upstream-sync/main; then
+            git restore --source=HEAD --staged --worktree .github/workflows/ || true
+            if git diff --cached --quiet; then
+              git merge --abort 2>/dev/null || true
+              echo "No upstream changes to apply."
+            else
+              git commit -m "Sync upstream changes (excluding upstream workflows)"
+              git push origin main
+            fi
+          else
+            git merge --abort
+            echo "Merge conflicts detected. Aborting safely; no changes pushed."
+            exit 1
+          fi
 
       - name: Complete breaking update notices
         if: steps.sync.outcome == 'success'
         env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .github/breaking-updates/scripts/breaking-update-guard.sh complete
 
       - name: Trigger Worker deploy
         if: steps.sync.outcome == 'success'
         env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run deploy-worker.yml --repo "${{ github.repository }}" --ref main
 
       - name: Sync failure guidance
@@ -74,7 +88,7 @@ jobs:
             echo
             echo "同步失败。请检查 UPSTREAM_SYNC_TOKEN 是否配置，且具有 Contents 和 Workflows 写入权限。"
             echo
-            echo "Synchronization failed. Check that UPSTREAM_SYNC_TOKEN is configured and has Contents and Workflows write permissions."
+            echo "Synchronization failed. Check that GITHUB_TOKEN has Contents write permission and workflow files are excluded from upstream merges."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "[Error] 自动同步失败。请检查 UPSTREAM_SYNC_TOKEN 的配置及权限。"
+          echo "[Error] 自动同步失败。请检查 自动同步流程及冲突情况。"
           exit 1
