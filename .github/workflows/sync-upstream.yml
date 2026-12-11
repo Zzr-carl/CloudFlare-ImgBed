@@ -53,6 +53,9 @@ jobs:
           git remote remove upstream-sync >/dev/null 2>&1 || true
           git remote add upstream-sync https://github.com/MarSeventh/CloudFlare-ImgBed.git
           git fetch upstream-sync main
+          # Configure a stable identity for commits created by GitHub Actions.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git merge --no-commit --no-ff upstream-sync/main; then
             git restore --source=HEAD --staged --worktree .github/workflows/ || true
             if git diff --cached --quiet; then
@@ -86,9 +89,9 @@ jobs:
           {
             echo "## ⚠️ 上游同步未完成 / Upstream synchronization did not complete"
             echo
-            echo "同步失败。请检查 UPSTREAM_SYNC_TOKEN 是否配置，且具有 Contents 和 Workflows 写入权限。"
+            echo "同步失败。请查看上方失败步骤日志，确认是否为提交身份、权限或合并冲突问题。"
             echo
-            echo "Synchronization failed. Check that GITHUB_TOKEN has Contents write permission and workflow files are excluded from upstream merges."
+            echo "Synchronization failed. Review the failed step logs for commit identity, permissions, or merge conflicts."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "[Error] 自动同步失败。请检查 自动同步流程及冲突情况。"
           exit 1
